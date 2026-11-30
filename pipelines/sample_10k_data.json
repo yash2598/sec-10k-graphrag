@@ -1,0 +1,73 @@
+[
+  {
+    "company": "NVIDIA Corporation",
+    "fiscal_year": 2025,
+    "filing_date": "2025-02-26",
+    "sections": [
+      {
+        "section": "Item 1A - Risk Factors",
+        "text": "We rely substantially on third-party foundries, primarily TSMC in Taiwan, to manufacture our Hopper and Blackwell GPU architectures. Any geopolitical disruption in the Taiwan Strait, natural disaster, or export control restriction affecting TSMC fabrication facilities or ASML EUV lithography equipment could severely delay product deliveries and materially impact revenue."
+      }
+    ],
+    "suppliers": [
+      {"name": "TSMC", "criticality": "HIGH", "section": "Item 1A"},
+      {"name": "Micron Technology", "criticality": "MEDIUM", "section": "Item 1A"}
+    ],
+    "risks": [
+      {"category": "Geopolitical / Foundry Concentration", "severity": "HIGH", "summary": "Heavy reliance on Taiwan-based advanced-node foundry capacity at TSMC."},
+      {"category": "Export Controls", "severity": "HIGH", "summary": "U.S. BIS restrictions on advanced AI accelerator exports to China."}
+    ]
+  },
+  {
+    "company": "Apple Inc.",
+    "fiscal_year": 2025,
+    "filing_date": "2025-11-01",
+    "sections": [
+      {
+        "section": "Item 1A - Risk Factors",
+        "text": "Substantially all of our Apple Silicon processors (A-series and M-series) are fabricated by a single-source foundry partner, Taiwan Semiconductor Manufacturing Company, Limited. Supply chain disruptions, wafer allocation constraints, or regional trade tariffs affecting Taiwan Semiconductor Manufacturing Company could halt iPhone and Mac production."
+      }
+    ],
+    "suppliers": [
+      {"name": "Taiwan Semiconductor Manufacturing Company, Limited", "criticality": "HIGH", "section": "Item 1A"},
+      {"name": "Qualcomm", "criticality": "MEDIUM", "section": "Item 1A"}
+    ],
+    "risks": [
+      {"category": "Geopolitical / Foundry Concentration", "severity": "HIGH", "summary": "Single-source advanced silicon fabrication dependency on TSMC."}
+    ]
+  },
+  {
+    "company": "AMD",
+    "fiscal_year": 2025,
+    "filing_date": "2025-02-05",
+    "sections": [
+      {
+        "section": "Item 1A - Risk Factors",
+        "text": "Our EPYC data center CPUs and Instinct MI300 AI accelerators depend on Taiwan Semiconductor for leading-edge 3nm and 4nm wafer manufacturing and CoWoS advanced packaging capacity. Competing wafer demand from hyperscalers or foundry outages at Taiwan Semiconductor could constrain our data center growth."
+      }
+    ],
+    "suppliers": [
+      {"name": "Taiwan Semiconductor", "criticality": "HIGH", "section": "Item 1A"}
+    ],
+    "risks": [
+      {"category": "Geopolitical / Foundry Concentration", "severity": "HIGH", "summary": "Advanced node and CoWoS packaging concentration at TSMC."}
+    ]
+  },
+  {
+    "company": "TSMC",
+    "fiscal_year": 2025,
+    "filing_date": "2025-04-18",
+    "sections": [
+      {
+        "section": "Item 1A - Risk Factors",
+        "text": "Our leading-edge 3nm and 2nm logic process nodes rely exclusively on Extreme Ultraviolet (EUV) lithography systems supplied by ASML Holding N.V. Export licensing delays or component bottlenecks at ASML could delay our fab capacity expansion."
+      }
+    ],
+    "suppliers": [
+      {"name": "ASML Holding N.V.", "criticality": "HIGH", "section": "Item 1A"}
+    ],
+    "risks": [
+      {"category": "Single-Source Equipment Bottleneck", "severity": "HIGH", "summary": "Exclusive dependency on ASML EUV lithography tools for sub-5nm nodes."}
+    ]
+  }
+]

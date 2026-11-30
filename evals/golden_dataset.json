@@ -1,0 +1,78 @@
+[
+  {
+    "id": "eval_001_asml_contagion",
+    "category": "multi_hop_contagion",
+    "query": "What is the second-order blast radius if ASML EUV lithography shipments halt?",
+    "tickers": [
+      "NVDA",
+      "AMD",
+      "AAPL"
+    ],
+    "fiscal_year": 2025,
+    "expected_entities": [
+      "TSMC",
+      "ASML",
+      "NVDA",
+      "AMD"
+    ],
+    "expected_citations": [
+      "NVDA",
+      "AMD"
+    ],
+    "reference_answer": "An ASML EUV halt directly disrupts TSMC's leading-edge wafer fabrication (first-order), creating severe second-order supply contagion for fabless designers like NVDA, AMD, and AAPL that depend on TSMC for advanced-node silicon."
+  },
+  {
+    "id": "eval_002_nvda_foundry",
+    "category": "single_hop_concentration",
+    "query": "What are NVIDIA's primary wafer foundry concentration risks disclosed in Item 1A?",
+    "tickers": [
+      "NVDA"
+    ],
+    "fiscal_year": 2025,
+    "expected_entities": [
+      "TSMC",
+      "NVIDIA"
+    ],
+    "expected_citations": [
+      "NVDA"
+    ],
+    "reference_answer": "NVIDIA discloses heavy single-source reliance on TSMC for advanced GPU wafer fabrication and CoWoS packaging, exposing it to Taiwan geopolitical and capacity bottleneck risks."
+  },
+  {
+    "id": "eval_003_aapl_supply_chain",
+    "category": "geopolitical_exposure",
+    "query": "How does Apple's supply chain expose it to East Asia geopolitical and single-source manufacturing risks?",
+    "tickers": [
+      "AAPL"
+    ],
+    "fiscal_year": 2025,
+    "expected_entities": [
+      "TSMC",
+      "Apple"
+    ],
+    "expected_citations": [
+      "AAPL"
+    ],
+    "reference_answer": "Apple relies on concentrated manufacturing partners and TSMC for custom Apple Silicon fabrication, creating exposure to regional geopolitical tensions and trade restrictions."
+  },
+  {
+    "id": "eval_004_cross_ticker_overlap",
+    "category": "shared_bottleneck",
+    "query": "Which single supplier represents the highest shared bottleneck across NVDA and AMD?",
+    "tickers": [
+      "NVDA",
+      "AMD"
+    ],
+    "fiscal_year": 2025,
+    "expected_entities": [
+      "TSMC",
+      "NVDA",
+      "AMD"
+    ],
+    "expected_citations": [
+      "NVDA",
+      "AMD"
+    ],
+    "reference_answer": "TSMC is the primary shared foundry bottleneck across both NVDA and AMD for leading-edge GPU and CPU wafer manufacturing."
+  }
+]
