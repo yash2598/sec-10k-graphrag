@@ -1,6 +1,6 @@
 import logging
 import re
-from typing import Any
+from typing import Any, LiteralString, cast
 from neo4j import GraphDatabase, Query, RoutingControl
 
 logger = logging.getLogger(__name__)
@@ -27,7 +27,7 @@ class CypherSecurityError(ValueError):
     """Raised when a Cypher query violates read-only or traversal-depth policies."""
 
 
-def sanitize_cypher(cypher: str, max_hops: int = 3) -> str:
+def sanitize_cypher(cypher: str, max_hops: int = 3) -> LiteralString:
     """
     Validate LLM-generated or parameterized Cypher before database execution.
     Enforces four guardrails:
@@ -64,7 +64,7 @@ def sanitize_cypher(cypher: str, max_hops: int = 3) -> str:
                 f"Traversal depth exceeds maximum bound (*1..{max_hops})."
             )
 
-    return cleaned
+    return cast(LiteralString, cleaned)
 
 
 class Neo4jReadClient:
