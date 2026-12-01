@@ -1,8 +1,8 @@
 # SEC 10-K Financial Risk Multi-Agent GraphRAG
 
-[![CI Pipeline](https://github.com/<YOUR_USERNAME>/sec-10k-graphrag/actions/workflows/ci.yml/badge.svg)]
+[![CI Pipeline](https://github.com/yash2598/sec-10k-graphrag/actions/workflows/ci.yml/badge.svg)]
 (https://github.com/yash2598/sec-10k-graphrag/actions/workflows/ci.yml)
-[![Nightly Live Evals](https://github.com/<YOUR_USERNAME>/sec-10k-graphrag/actions/workflows/nightly-evals.yml/badge.svg)]
+[![Nightly Live Evals](https://github.com/yash2598/sec-10k-graphrag/actions/workflows/nightly-evals.yml/badge.svg)]
 (https://github.com/yash2598/sec-10k-graphrag/actions/workflows/nightly-evals.yml)
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)
