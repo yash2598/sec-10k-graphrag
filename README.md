@@ -1,9 +1,7 @@
 # SEC 10-K Financial Risk Multi-Agent GraphRAG
 
-[![CI Pipeline](https://github.com/yash2598/sec-10k-graphrag/actions/workflows/ci.yml/badge.svg)]
-(https://github.com/yash2598/sec-10k-graphrag/actions/workflows/ci.yml)
-[![Nightly Live Evals](https://github.com/yash2598/sec-10k-graphrag/actions/workflows/nightly-evals.yml/badge.svg)]
-(https://github.com/yash2598/sec-10k-graphrag/actions/workflows/nightly-evals.yml)
+[![CI Pipeline](https://github.com/yash2598/sec-10k-graphrag/actions/workflows/ci.yml/badge.svg)](https://github.com/yash2598/sec-10k-graphrag/actions/workflows/ci.yml)
+[![Nightly Live Evals](https://github.com/yash2598/sec-10k-graphrag/actions/workflows/nightly-evals.yml/badge.svg)](https://github.com/yash2598/sec-10k-graphrag/actions/workflows/nightly-evals.yml)
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)
 ![LangGraph](https://img.shields.io/badge/LangGraph-Parallel_DAG-1C3C3C)
@@ -19,15 +17,9 @@ workflow, automated DeepEval/G-Eval CI gates, and a Signal-driven Angular dashbo
 
 ## 🎯 Problem & Domain Boundary
 
-Standard flat-text RAG breaks on institutional financial risk questions like *"What is the second-order
-blast radius if ASML EUV lithography shipments halt?"* because the causal chain (`NVDA / AAPL / AMD → TSMC → ASML`)
-spans multiple separate SEC filings—and companies refer to the same supplier under inconsistent names (*"TSMC"*,
-*"Taiwan Semiconductor"*, *"Taiwan Semiconductor Manufacturing Company Limited"*).
+Standard flat-text RAG breaks on institutional financial risk questions like *"What is the second-order blast radius if ASML EUV lithography shipments halt?"* because the causal chain (`NVDA / AAPL / AMD → TSMC → ASML`) spans multiple separate SEC filings—and companies refer to the same supplier under inconsistent names (*"TSMC"*, *"Taiwan Semiconductor"*, *"Taiwan Semiconductor Manufacturing Company Limited"*).
 
-* **What this system does:** Ingests real public SEC **Form 10-K** (US issuers) and **Form 20-F**
-(foreign issuers) via SEC EDGAR, canonicalizes entities by SEC **CIK**, fuses dense semantic + sparse BM25
-retrieval with multi-hop Neo4j traversal in parallel, and produces inline-cited executive risk briefs (`[NVDA -
-FY2025 Item 1A]`).
+* **What this system does:** Ingests real public SEC **Form 10-K** (US issuers) and **Form 20-F** (foreign issuers) via SEC EDGAR, canonicalizes entities by SEC **CIK**, fuses dense semantic + sparse BM25 retrieval with multi-hop Neo4j traversal in parallel, and produces inline-cited executive risk briefs (`[NVDA - FY2025 Item 1A]`).
 * **What this system refuses:** Out-of-scope queries return a deterministic zero-LLM refusal when evidence falls
 below the similarity threshold. This tool is for **filings-grounded risk research only**—it does not provide investment
 advice or ingest private/non-public documents.
