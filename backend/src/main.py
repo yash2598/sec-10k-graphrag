@@ -22,6 +22,7 @@ from src.api.schemas import (
     RiskQueryResponse,
 )
 from src.core.config import Settings, get_settings
+import openai
 
 logger = logging.getLogger(__name__)
 
@@ -143,8 +144,8 @@ def create_app(
         graph = request.app.state.risk_graph
         start = time.perf_counter()
 
+
         try:
-            # Offload synchronous LangGraph/Neo4j/OpenAI execution so the async loop stays responsive
             result: dict[str, Any] = await run_in_threadpool(
                 graph.invoke,
                 {
@@ -153,6 +154,25 @@ def create_app(
                     "fiscal_year": payload.fiscal_year,
                 },
             )
+        except openai.RateLimitError as exc:
+            logger.warning("Upstream OpenAI rate limit hit [request_id=%s]", request_id)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="LLM rate limit exceeded. Please retry shortly.",
+                headers={"Retry-After": "10"},
+            ) from exc
+        except openai.APITimeoutError as exc:
+            logger.error("Upstream OpenAI timeout [request_id=%s]", request_id)
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="Upstream LLM provider timed out while generating the risk brief.",
+            ) from exc
+        except (openai.APIConnectionError, openai.APIStatusError) as exc:
+            logger.error("Upstream OpenAI error [request_id=%s]: %s", request_id, exc)
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Upstream LLM provider returned an error.",
+            ) from exc
         except Exception as exc:
             logger.exception("Unhandled error during risk analysis [request_id=%s]", request_id)
             raise HTTPException(
