@@ -1,5 +1,6 @@
 from typing import Any
-
+import httpx
+import openai
 from fastapi.testclient import TestClient
 
 from src.core.config import Settings
@@ -126,3 +127,73 @@ def test_list_companies_endpoint() -> None:
         resp = client.get("/api/v1/companies")
         assert resp.status_code == 200
         assert resp.json()[0]["ticker"] == "NVDA"
+
+class _ErrorGraph:
+    """Stub graph that raises a specific upstream exception on invoke."""
+
+    def __init__(self, exc: Exception) -> None:
+        self._exc = exc
+
+    def invoke(self, state: dict[str, Any]) -> dict[str, Any]:
+        raise self._exc
+
+
+def _dummy_openai_request() -> httpx.Request:
+    return httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+
+
+def test_analyze_risk_returns_429_on_openai_rate_limit() -> None:
+    req = _dummy_openai_request()
+    exc = openai.RateLimitError(
+        message="Rate limit exceeded",
+        response=httpx.Response(429, request=req),
+        body=None,
+    )
+    app = create_app(
+        settings=_test_settings(),
+        neo4j_client=_StubNeo4j(),  # type: ignore[arg-type]
+        risk_graph=_ErrorGraph(exc),
+    )
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/v1/risk/analyze",
+            json={"query": "What is NVIDIA's foundry risk?", "tickers": ["NVDA"]},
+        )
+        assert resp.status_code == 429
+        assert resp.headers.get("Retry-After") == "10"
+        assert "rate limit" in resp.json()["detail"].lower()
+
+
+def test_analyze_risk_returns_504_on_openai_timeout() -> None:
+    exc = openai.APITimeoutError(request=_dummy_openai_request())
+    app = create_app(
+        settings=_test_settings(),
+        neo4j_client=_StubNeo4j(),  # type: ignore[arg-type]
+        risk_graph=_ErrorGraph(exc),
+    )
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/v1/risk/analyze",
+            json={"query": "What is NVIDIA's foundry risk?", "tickers": ["NVDA"]},
+        )
+        assert resp.status_code == 504
+        assert "timed out" in resp.json()["detail"].lower()
+
+
+def test_analyze_risk_returns_502_on_openai_connection_error() -> None:
+    exc = openai.APIConnectionError(
+        message="Upstream socket reset",
+        request=_dummy_openai_request(),
+    )
+    app = create_app(
+        settings=_test_settings(),
+        neo4j_client=_StubNeo4j(),  # type: ignore[arg-type]
+        risk_graph=_ErrorGraph(exc),
+    )
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/v1/risk/analyze",
+            json={"query": "What is NVIDIA's foundry risk?", "tickers": ["NVDA"]},
+        )
+        assert resp.status_code == 502
+        assert "upstream llm provider" in resp.json()["detail"].lower()

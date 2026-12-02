@@ -30,6 +30,8 @@ def build_risk_graph(
         embeddings = OpenAIEmbeddings(
             model=settings.embedding_model,
             api_key=settings.openai_api_key,  # type: ignore[arg-type]
+            timeout=15.0,
+            max_retries=1,
         )
         retriever = HybridRetriever(
             neo4j_client=neo4j_client,
@@ -44,6 +46,8 @@ def build_risk_graph(
             model=settings.llm_model,
             temperature=0.0,
             api_key=settings.openai_api_key,  # type: ignore[arg-type]
+            timeout=30,
+            max_retries=1,
         )
         traverser = traverser or GraphTraverserAgent(neo4j_client=neo4j_client, llm=llm)
         synthesizer = synthesizer or RiskSynthesizerAgent(llm=llm)
