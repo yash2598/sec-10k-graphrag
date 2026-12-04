@@ -118,23 +118,32 @@ def create_app(
 
     @app.get("/api/v1/companies", response_model=list[CompanySummary], tags=["Metadata"])
     async def list_indexed_companies(request: Request) -> list[CompanySummary]:
-        """Return all indexed public companies from Neo4j for UI ticker selection."""
+        """List all indexed public companies available for risk scoping."""
         client: Neo4jReadClient = request.app.state.neo4j
         cypher = """
         MATCH (c:Company)
         WHERE c.ticker IS NOT NULL AND c.ticker <> ''
-        RETURN c.ticker AS ticker, c.name AS name, c.cik AS cik
+        RETURN c.ticker AS ticker,
+            COALESCE(c.name, c.ticker) AS name,
+            COALESCE(c.cik, '') AS cik
         ORDER BY c.ticker ASC
         LIMIT 100
         """
         try:
             rows = await run_in_threadpool(client.run_read, cypher, {})
-            return [CompanySummary(**row) for row in rows]
+            return [
+                CompanySummary(
+                    ticker=str(r["ticker"]),
+                    name=str(r.get("name") or r["ticker"]),
+                    cik=str(r.get("cik") or ""),
+                )
+                for r in rows
+            ]
         except Exception as exc:
             logger.error("Failed to list companies: %s", exc)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Unable to retrieve indexed companies from Neo4j.",
+                detail="Unable to retrieve companies from Neo4j.",
             ) from exc
 
     @app.post("/api/v1/risk/analyze", response_model=RiskQueryResponse, tags=["Risk Analysis"])
