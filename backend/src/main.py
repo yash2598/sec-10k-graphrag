@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from src.core.enums import HealthStatus
 
 from src.ai.graph import build_risk_graph
 from src.ai.tools.neo4j_db import Neo4jReadClient
@@ -98,7 +99,7 @@ def create_app(
     @app.get("/health", response_model=HealthResponse, tags=["Operations"])
     async def liveness_probe() -> HealthResponse:
         """Shallow liveness probe for Docker / Kubernetes."""
-        return HealthResponse(status="ok")
+        return HealthResponse(status=HealthStatus.OK)
 
     @app.get("/ready", response_model=HealthResponse, tags=["Operations"])
     async def readiness_probe(request: Request) -> JSONResponse:
@@ -106,11 +107,11 @@ def create_app(
         client: Neo4jReadClient = request.app.state.neo4j
         try:
             await run_in_threadpool(client.run_read, "RETURN 1 AS ok", {})
-            payload = HealthResponse(status="ready", neo4j_connected=True)
+            payload = HealthResponse(status=HealthStatus.READY, neo4j_connected=True)
             return JSONResponse(status_code=status.HTTP_200_OK, content=payload.model_dump())
         except Exception as exc:
             logger.error("Readiness check failed: %s", exc)
-            payload = HealthResponse(status="unavailable", neo4j_connected=False)
+            payload = HealthResponse(status=HealthStatus.UNAVAILABLE, neo4j_connected=False)
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content=payload.model_dump(),

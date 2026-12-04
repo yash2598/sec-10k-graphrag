@@ -2,6 +2,7 @@
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
+from src.core.enums import HealthStatus, RetrievalSource
 
 
 class RiskQueryRequest(BaseModel):
@@ -60,7 +61,7 @@ class CitationChunk(BaseModel):
     section: str
     text: str
     rrf_score: float
-    sources: list[str]
+    sources: list[RetrievalSource]
 
 
 class ExecutionTelemetry(BaseModel):
@@ -99,6 +100,6 @@ class CompanySummary(BaseModel):
 class HealthResponse(BaseModel):
     """Response contract for /health and /ready probes."""
 
-    status: str
+    status: HealthStatus
     neo4j_connected: bool | None = None
     version: str = "1.0.0"

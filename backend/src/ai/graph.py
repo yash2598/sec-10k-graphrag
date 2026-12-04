@@ -9,7 +9,7 @@ from src.ai.state import GraphState
 from src.ai.tools.neo4j_db import Neo4jReadClient
 from src.ai.tools.vector_db import HybridRetriever
 from src.core.config import Settings
-
+from src.core.enums import GraphNode
 
 def build_risk_graph(
     neo4j_client: Neo4jReadClient,
@@ -77,14 +77,14 @@ def build_risk_graph(
         return {"synthesis": brief}
 
     builder = StateGraph(GraphState)
-    builder.add_node("vector_retriever", vector_node)
-    builder.add_node("graph_traverser", graph_node)
-    builder.add_node("synthesizer", synthesizer_node)
+    builder.add_node(GraphNode.VECTOR_RETRIEVER, vector_node)
+    builder.add_node(GraphNode.GRAPH_TRAVERSER, graph_node)
+    builder.add_node(GraphNode.SYNTHESIZER, synthesizer_node)
 
     # Parallel hybrid fan-out & single-execution fan-in barrier
-    builder.add_edge(START, "vector_retriever")
-    builder.add_edge(START, "graph_traverser")
-    builder.add_edge(["vector_retriever", "graph_traverser"], "synthesizer")
-    builder.add_edge("synthesizer", END)
+    builder.add_edge(START, GraphNode.VECTOR_RETRIEVER)
+    builder.add_edge(START, GraphNode.GRAPH_TRAVERSER)
+    builder.add_edge([GraphNode.VECTOR_RETRIEVER, GraphNode.GRAPH_TRAVERSER], GraphNode.SYNTHESIZER)
+    builder.add_edge(GraphNode.SYNTHESIZER, END)
 
     return builder.compile()

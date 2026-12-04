@@ -2,20 +2,17 @@ import logging
 import re
 from typing import Any, LiteralString, cast
 from neo4j import GraphDatabase, Query, RoutingControl
+from src.core.enums import AllowedNeo4jProcedure, ForbiddenCypherKeyword
 
 logger = logging.getLogger(__name__)
 
-# Blocks all mutating clauses, file imports, and privileged procedure namespaces
-FORBIDDEN_KEYWORDS = re.compile(
-    r"\b(CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|LOAD\s+CSV|FOREACH|APOC|DBMS)\b",
-    re.IGNORECASE,
+_FORBIDDEN_PATTERN = "|".join(
+    re.escape(kw.value).replace(r"\ ", r"\s+")
+    for kw in ForbiddenCypherKeyword
 )
+FORBIDDEN_KEYWORDS = re.compile(rf"\b({_FORBIDDEN_PATTERN})\b", re.IGNORECASE)
 
-# Strict allowlist of read-only index procedures permitted inside CALL statements
-ALLOWED_PROCEDURES = frozenset({
-    "db.index.vector.queryNodes",
-    "db.index.fulltext.queryNodes",
-})
+ALLOWED_PROCEDURES: frozenset[str] = frozenset(AllowedNeo4jProcedure)
 
 CALL_PROC_PATTERN = re.compile(r"\bCALL\s+([a-zA-Z0-9_.]+)", re.IGNORECASE)
 CALL_SUBQUERY_PATTERN = re.compile(r"\bCALL\s*\{", re.IGNORECASE)

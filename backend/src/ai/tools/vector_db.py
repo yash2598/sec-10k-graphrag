@@ -6,6 +6,7 @@ from langchain_openai import OpenAIEmbeddings
 
 from src.ai.state import RetrievedChunk
 from src.ai.tools.neo4j_db import Neo4jReadClient
+from src.core.enums import RetrievalSource
 
 logger = logging.getLogger(__name__)
 
@@ -49,8 +50,8 @@ def reciprocal_rank_fusion(
             if source_label not in fused[cid]["sources"]:
                 fused[cid]["sources"].append(source_label)
 
-    _accumulate(vector_hits, "vector")
-    _accumulate(bm25_hits, "bm25")
+    _accumulate(vector_hits, RetrievalSource.VECTOR)
+    _accumulate(bm25_hits, RetrievalSource.BM25)
 
     ranked = sorted(fused.values(), key=lambda row: row["rrf_score"], reverse=True)
     return [
