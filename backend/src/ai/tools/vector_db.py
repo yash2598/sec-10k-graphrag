@@ -1,7 +1,8 @@
 import logging
 import re
-from typing import Any
-
+import tempfile
+from typing import Any, Protocol
+from pathlib import Path
 from langchain_openai import OpenAIEmbeddings
 
 from src.ai.state import RetrievedChunk
@@ -68,6 +69,52 @@ def reciprocal_rank_fusion(
     ]
 
 
+class ChunkReranker(Protocol):
+    """Protocol for Stage-2 cross-encoder rerankers (enables offline unit testing)."""
+
+    def rerank(
+        self,
+        query: str,
+        chunks: list[RetrievedChunk],
+        top_k: int,
+    ) -> list[RetrievedChunk]: ...
+
+
+class FlashRankReranker:
+    """Lightweight ONNX CPU cross-encoder reranker via FlashRank"""
+
+    def __init__(
+        self,
+        model_name: str = "ms-marco-TinyBERT-L-2-v2",
+        cache_dir: str | None = None,
+    ) -> None:
+        from flashrank import Ranker  # Lazy import so tests/disabled mode skip ONNX load
+
+        resolved_cache = cache_dir or str(Path(tempfile.gettempdir()) / "flashrank_cache")
+        self._ranker = Ranker(model_name=model_name, cache_dir=resolved_cache)
+        logger.info("Initialized FlashRankReranker (model=%s, cache=%s)", model_name, resolved_cache)
+
+    def rerank(
+        self,
+        query: str,
+        chunks: list[RetrievedChunk],
+        top_k: int,
+    ) -> list[RetrievedChunk]:
+        if len(chunks) <= 1:
+            return chunks[:top_k]
+
+        from flashrank import RerankRequest
+
+        passages = [
+            {"id": idx, "text": f"[{c['ticker']}] {c['section']}] {c['text']}"}
+            for idx, c in enumerate(chunks)
+        ]
+        ranked = self._ranker.rerank(RerankRequest(query=query, passages=passages))
+        reordered = [chunks[int(item["id"])] for item in ranked[:top_k]]
+        return reordered
+
+
+
 class HybridRetriever:
     """
     Runs Neo4j native HNSW Vector Search + Lucene BM25 Full-Text Search
@@ -81,12 +128,19 @@ class HybridRetriever:
         vector_index: str = "sec_10k_chunks",
         fulltext_index: str = "sec_10k_ft",
         rrf_k: int = 60,
+        min_vector_score: float = 0.35,
+        reranker: ChunkReranker | None = None,
+        rerank_candidates: int = 15,
     ) -> None:
         self._neo4j = neo4j_client
         self._embeddings = embeddings
         self._vector_index = vector_index
         self._fulltext_index = fulltext_index
         self._rrf_k = rrf_k
+        self._min_vector_score = min_vector_score
+        self._reranker = reranker
+        self._rerank_candidates = rerank_candidates
+        
 
     def search(
         self,
@@ -97,8 +151,8 @@ class HybridRetriever:
         fetch_k: int = 50,
     ) -> list[RetrievedChunk]:
         normalized_tickers = [t.upper() for t in (tickers or []) if t.strip()]
-        # Dynamic oversampling: widen candidate pool when filtering to specific tickers
-        effective_fetch_k = max(fetch_k, top_k * 10 * max(1, len(normalized_tickers)))
+        rrf_limit = max(top_k, self._rerank_candidates) if self._reranker else top_k
+        effective_fetch_k = max(fetch_k, rrf_limit * 5 * max(1, len(normalized_tickers)))
 
         query_embedding = self._embeddings.embed_query(query)
         vector_hits = self._run_vector_search(
@@ -108,23 +162,29 @@ class HybridRetriever:
             query, normalized_tickers, fiscal_year, effective_fetch_k
         )
 
-        # Anti-starvation fallback: if global ANN + ticker post-filter returned 0 hits,
-        # run exact cosine scoring scoped directly to the requested tickers' chunks.
         if not vector_hits and normalized_tickers:
             logger.info(
                 "HNSW post-filter returned 0 hits for %s; falling back to ticker-scoped exact cosine.",
                 normalized_tickers,
             )
             vector_hits = self._run_scoped_exact_vector_search(
-                query_embedding, normalized_tickers, fiscal_year, top_k * 2
+                query_embedding, normalized_tickers, fiscal_year, rrf_limit * 2
             )
 
-        return reciprocal_rank_fusion(
+        fused = reciprocal_rank_fusion(
             vector_hits=vector_hits,
             bm25_hits=bm25_hits,
             rrf_k=self._rrf_k,
-            top_k=top_k,
+            top_k=rrf_limit,
         )
+
+        if self._reranker and len(fused) > 1:
+            try:
+                return self._reranker.rerank(query=query, chunks=fused, top_k=top_k)
+            except Exception as exc:
+                logger.warning("Cross-encoder reranker failed; falling back to RRF order: %s", exc)
+
+        return fused[:top_k]
 
     def _run_vector_search(
         self,

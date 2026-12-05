@@ -7,7 +7,7 @@ from src.ai.agents.synthesizer import RiskSynthesizerAgent
 from src.ai.agents.traverser import GraphTraverserAgent
 from src.ai.state import GraphState
 from src.ai.tools.neo4j_db import Neo4jReadClient
-from src.ai.tools.vector_db import HybridRetriever
+from src.ai.tools.vector_db import FlashRankReranker, HybridRetriever
 from src.core.config import Settings
 from src.core.enums import GraphNode
 
@@ -33,12 +33,20 @@ def build_risk_graph(
             timeout=15.0,
             max_retries=1,
         )
+        reranker = (
+            FlashRankReranker(model_name=settings.reranker_model)
+            if settings.enable_reranker
+            else None
+        )
         retriever = HybridRetriever(
             neo4j_client=neo4j_client,
             embeddings=embeddings,
             vector_index=settings.vector_index_name,
             fulltext_index=settings.fulltext_index_name,
             rrf_k=settings.rrf_k,
+            min_vector_score=settings.min_vector_score,
+            reranker=reranker,
+            rerank_candidates=settings.rerank_candidates,
         )
 
     if traverser is None or synthesizer is None:
