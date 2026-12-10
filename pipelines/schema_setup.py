@@ -1,4 +1,3 @@
-# pipelines/schema_setup.py
 import logging
 from typing import LiteralString
 from neo4j import Driver
@@ -59,3 +58,13 @@ def ensure_schema_and_indexes(driver: Driver, database: str = "neo4j") -> None:
         # Wait briefly so newly created indexes transition to ONLINE before ingestion
         session.run("CALL db.awaitIndexes(30)").consume()
     logger.info("Verified all Neo4j constraints, vector index, and full-text index are ONLINE.")
+
+
+
+# Add inside pipelines/schema_setup.py
+def apply_schema(driver: Driver, database: str = "neo4j") -> None:
+    """Apply all Neo4j constraints and indexes idempotently and wait until online."""
+    with driver.session(database=database) as session:
+        for stmt in SCHEMA_STATEMENTS:
+            session.run(stmt).consume()
+        session.run("CALL db.awaitIndexes(30)").consume()

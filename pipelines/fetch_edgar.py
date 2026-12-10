@@ -216,14 +216,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Fetch real SEC 10-K / 20-F filings via EDGAR")
     parser.add_argument(
         "--tickers",
-        nargs="+",
+        nargs="+", 
         default=["NVDA", "AAPL", "AMD", "TSM", "ASML"],
         help="List of stock tickers to fetch (supports both U.S. 10-K and foreign 20-F)",
     )
     parser.add_argument(
-        "--output",
+        "--output", 
         type=Path,
-        default=Path("data/edgar_10k.json"),
+        default=Path("data/edgar_10k.json"), 
         help="Destination Silver-layer JSON file consumed by pipelines/ingest_10k.py",
     )
     parser.add_argument(
