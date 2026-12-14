@@ -28,23 +28,62 @@ class Settings(BaseSettings):
     openai_api_key: str = Field(..., description="OpenAI API key")
     embedding_model: str = "text-embedding-3-small"
     llm_model: str = "gpt-4o-mini"
+
+    # Reciprocal Rank Fusion
     rrf_k: int = Field(default=60, ge=1)
-    min_vector_score: float = Field(default=0.35, ge=0.0, le=1.0, alias="MIN_VECTOR_SCORE")
+
+    # Neo4j indexes
     vector_index_name: str = "sec_10k_chunks"
     fulltext_index_name: str = "sec_10k_ft"
 
-    enable_reranker: bool = Field(default=False, alias="ENABLE_RERANKER")
+    # Retrieval candidate budgets
+    vector_index_fetch_k: int = Field(
+        default=50,
+        ge=1,
+        le=200,
+        alias="VECTOR_INDEX_FETCH_K",
+    )
+
+    vector_candidate_limit: int = Field(
+        default=20,
+        ge=1,
+        le=100,
+        alias="VECTOR_CANDIDATE_LIMIT",
+    )
+
+    bm25_candidate_limit: int = Field(
+        default=20,
+        ge=1,
+        le=100,
+        alias="BM25_CANDIDATE_LIMIT",
+    )
+
+    # Optional vector similarity filtering.
+    # Keep disabled until the threshold is calibrated using evaluation data.
+    min_vector_score: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        alias="MIN_VECTOR_SCORE",
+    )
+
+    # Reranking
+    enable_reranker: bool = Field(
+        default=False,
+        alias="ENABLE_RERANKER",
+    )
+
     reranker_model: str = Field(
         default="ms-marco-TinyBERT-L-2-v2",
         alias="RERANKER_MODEL",
     )
+
     rerank_candidates: int = Field(
-        default=15,
-        ge=5,
-        le=50,
+        default=12,
+        ge=1,
+        le=30,
         alias="RERANK_CANDIDATES",
     )
-
 
 @lru_cache
 def get_settings() -> Settings:

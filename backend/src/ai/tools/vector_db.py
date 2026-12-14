@@ -128,15 +128,21 @@ class HybridRetriever:
         vector_index: str = "sec_10k_chunks",
         fulltext_index: str = "sec_10k_ft",
         rrf_k: int = 60,
-        min_vector_score: float = 0.35,
+        vector_index_fetch_k: int = 50,
+        vector_candidate_limit: int = 20,
+        bm25_candidate_limit: int = 20,
+        min_vector_score: float | None = None,
         reranker: ChunkReranker | None = None,
-        rerank_candidates: int = 15,
+        rerank_candidates: int = 12,
     ) -> None:
         self._neo4j = neo4j_client
         self._embeddings = embeddings
         self._vector_index = vector_index
         self._fulltext_index = fulltext_index
         self._rrf_k = rrf_k
+        self._vector_index_fetch_k = vector_index_fetch_k
+        self._vector_candidate_limit = vector_candidate_limit
+        self._bm25_candidate_limit = bm25_candidate_limit
         self._min_vector_score = min_vector_score
         self._reranker = reranker
         self._rerank_candidates = rerank_candidates
@@ -148,29 +154,65 @@ class HybridRetriever:
         tickers: list[str] | None = None,
         fiscal_year: int | None = None,
         top_k: int = 5,
-        fetch_k: int = 50,
     ) -> list[RetrievedChunk]:
-        normalized_tickers = [t.upper() for t in (tickers or []) if t.strip()]
-        rrf_limit = max(top_k, self._rerank_candidates) if self._reranker else top_k
-        effective_fetch_k = max(fetch_k, rrf_limit * 5 * max(1, len(normalized_tickers)))
+
+        if not query or not query.strip():
+            raise ValueError("Search query cannot be empty.")
+
+        if top_k <= 0:
+            raise ValueError("top_k must be greater than zero.")
+
+        normalized_tickers = [
+            ticker.strip().upper()
+            for ticker in (tickers or [])
+            if ticker and ticker.strip()
+        ]
+
+        rrf_limit = (
+            max(top_k, self._rerank_candidates)
+            if self._reranker
+            else top_k
+        )
 
         query_embedding = self._embeddings.embed_query(query)
+
         vector_hits = self._run_vector_search(
-            query_embedding, normalized_tickers, fiscal_year, effective_fetch_k
+            embedding=query_embedding,
+            tickers=normalized_tickers,
+            fiscal_year=fiscal_year,
+            index_fetch_k=self._vector_index_fetch_k,
+            candidate_limit=self._vector_candidate_limit,
         )
+
         bm25_hits = self._run_bm25_search(
-            query, normalized_tickers, fiscal_year, effective_fetch_k
+            query=query,
+            tickers=normalized_tickers,
+            fiscal_year=fiscal_year,
+            candidate_limit=self._bm25_candidate_limit,
         )
 
         if not vector_hits and normalized_tickers:
             logger.info(
-                "HNSW post-filter returned 0 hits for %s; falling back to ticker-scoped exact cosine.",
+                "Vector index returned no filtered hits for %s; "
+                "trying ticker-scoped exact cosine fallback.",
                 normalized_tickers,
             )
+
             vector_hits = self._run_scoped_exact_vector_search(
-                query_embedding, normalized_tickers, fiscal_year, rrf_limit * 2
+                embedding=query_embedding,
+                tickers=normalized_tickers,
+                fiscal_year=fiscal_year,
+                limit=self._vector_candidate_limit,
             )
 
+        if self._min_vector_score is not None:
+            vector_hits = [
+                hit
+                for hit in vector_hits
+                if float(hit["score"]) >= self._min_vector_score
+            ]
+
+        # Step 6: Fuse both ranked lists.
         fused = reciprocal_rank_fusion(
             vector_hits=vector_hits,
             bm25_hits=bm25_hits,
@@ -180,9 +222,17 @@ class HybridRetriever:
 
         if self._reranker and len(fused) > 1:
             try:
-                return self._reranker.rerank(query=query, chunks=fused, top_k=top_k)
-            except Exception as exc:
-                logger.warning("Cross-encoder reranker failed; falling back to RRF order: %s", exc)
+                return self._reranker.rerank(
+                    query=query,
+                    chunks=fused,
+                    top_k=top_k,
+                )
+
+            except Exception:
+                logger.exception(
+                    "Cross-encoder reranking failed; "
+                    "falling back to RRF ordering."
+                )
 
         return fused[:top_k]
 
@@ -191,30 +241,41 @@ class HybridRetriever:
         embedding: list[float],
         tickers: list[str],
         fiscal_year: int | None,
-        fetch_k: int,
+        index_fetch_k: int,
+        candidate_limit: int,
     ) -> list[dict[str, Any]]:
+
         cypher = """
-        CALL db.index.vector.queryNodes($index_name, $fetch_k, $embedding)
+        CALL db.index.vector.queryNodes(
+            $index_name,
+            $index_fetch_k,
+            $embedding
+        )
         YIELD node, score
+
         WHERE (size($tickers) = 0 OR node.ticker IN $tickers)
-          AND ($fiscal_year IS NULL OR node.fiscal_year = $fiscal_year)
+        AND ($fiscal_year IS NULL OR node.fiscal_year = $fiscal_year)
+
         RETURN node.chunk_id AS chunk_id,
-               node.ticker AS ticker,
-               node.fiscal_year AS fiscal_year,
-               node.section AS section,
-               node.text AS text,
-               score
+            node.ticker AS ticker,
+            node.fiscal_year AS fiscal_year,
+            node.section AS section,
+            node.text AS text,
+            score
+
         ORDER BY score DESC
-        LIMIT 25
+        LIMIT $candidate_limit
         """
+
         return self._neo4j.run_read(
             cypher,
             {
                 "index_name": self._vector_index,
-                "fetch_k": fetch_k,
+                "index_fetch_k": index_fetch_k,
                 "embedding": embedding,
                 "tickers": tickers,
                 "fiscal_year": fiscal_year,
+                "candidate_limit": candidate_limit,
             },
         )
 
@@ -255,23 +316,29 @@ class HybridRetriever:
         query: str,
         tickers: list[str],
         fiscal_year: int | None,
-        fetch_k: int,
+        candidate_limit: int,
     ) -> list[dict[str, Any]]:
+
         escaped = escape_lucence_query(query)
+
         cypher = """
         CALL db.index.fulltext.queryNodes($index_name, $q)
         YIELD node, score
+
         WHERE (size($tickers) = 0 OR node.ticker IN $tickers)
-          AND ($fiscal_year IS NULL OR node.fiscal_year = $fiscal_year)
+        AND ($fiscal_year IS NULL OR node.fiscal_year = $fiscal_year)
+
         RETURN node.chunk_id AS chunk_id,
-               node.ticker AS ticker,
-               node.fiscal_year AS fiscal_year,
-               node.section AS section,
-               node.text AS text,
-               score
+            node.ticker AS ticker,
+            node.fiscal_year AS fiscal_year,
+            node.section AS section,
+            node.text AS text,
+            score
+
         ORDER BY score DESC
-        LIMIT $fetch_k
+        LIMIT $candidate_limit
         """
+
         try:
             return self._neo4j.run_read(
                 cypher,
@@ -280,9 +347,12 @@ class HybridRetriever:
                     "q": escaped,
                     "tickers": tickers,
                     "fiscal_year": fiscal_year,
-                    "fetch_k": min(fetch_k, 50),
+                    "candidate_limit": candidate_limit,
                 },
             )
-        except Exception as exc:
-            logger.warning("BM25 fulltext query failed (continuing with vector hits): %s", exc)
+
+        except Exception:
+            logger.exception(
+                "BM25 retrieval failed; continuing with vector results."
+            )
             return []
