@@ -8,6 +8,7 @@ from typing import Any, LiteralString
 
 from dotenv import load_dotenv
 from langchain_openai import OpenAIEmbeddings
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 from neo4j import Driver, GraphDatabase
 
 from pipelines.schema_setup import apply_schema
@@ -124,7 +125,7 @@ UPSERT_PUBLIC_SUPPLIER_LINK: LiteralString = """
         s.ticker = $supplier_ticker,
         s.name = $supplier_name,
         s.is_public = true
-    MERGE (c)-[r:DEPENDS_ON]->(s)
+    MERGE (c)-[r:DEPENDS_ON {fiscal_year: $fiscal_year}]->(s)
     SET r.dependency_type = $dependency_type,
         r.criticality = $criticality,
         r.evidence = $evidence,
@@ -136,7 +137,7 @@ UPSERT_PRIVATE_SUPPLIER_LINK: LiteralString = """
     MERGE (s:Supplier {cik: $supplier_cik})
     SET s.name = $supplier_name,
         s.is_public = false
-    MERGE (c)-[r:DEPENDS_ON]->(s)
+    MERGE (c)-[r:DEPENDS_ON {fiscal_year: $fiscal_year}]->(s)
     SET r.dependency_type = $dependency_type,
         r.criticality = $criticality,
         r.evidence = $evidence,
@@ -174,25 +175,33 @@ def resolve_entity(identifier: str, fallback_name: str | None = None) -> dict[st
     }
 
 
-def chunk_text(text: str, chunk_size: int = 800, overlap: int = 120) -> list[str]:
-    """Split filing text into overlapping chunks cleanly without empty fragments."""
-    cleaned = " ".join(text.split())
-    if not cleaned:
-        return []
-    if len(cleaned) <= chunk_size:
-        return [cleaned]
 
-    chunks: list[str] = []
-    start = 0
-    step = max(1, chunk_size - overlap)
-    while start < len(cleaned):
-        piece = cleaned[start : start + chunk_size].strip()
-        if piece:
-            chunks.append(piece)
-        if start + chunk_size >= len(cleaned):
-            break
-        start += step
-    return chunks
+def chunk_text(
+    text: str,
+    chunk_size: int = 800,
+    overlap: int = 120,
+) -> list[str]:
+    """Split filing text while preserving natural text boundaries."""
+
+    if not text or not text.strip():
+        return []
+
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be greater than zero")
+
+    if overlap < 0 or overlap >= chunk_size:
+        raise ValueError("overlap must be >= 0 and < chunk_size")
+
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=chunk_size,
+        chunk_overlap=overlap,
+        length_function=len,
+        separators=["\n\n", "\n", ". ", " ", ""],
+        strip_whitespace=True,
+    )
+
+    return splitter.split_text(text)
+
 
 
 def compute_chunk_hash(
@@ -370,6 +379,47 @@ def _write_suppliers_and_risks(
         session.execute_write(_tx)
 
 
+def normalize_filing_record(
+    filing: dict[str, Any],
+) -> dict[str, Any]:
+    """Normalize supported fetcher and sample-data formats."""
+
+    ticker = filing.get("ticker") or filing.get("company")
+
+    if not ticker:
+        raise ValueError(
+            "Filing record must contain 'ticker' or 'company'"
+        )
+
+    fiscal_year = filing.get("fiscal_year")
+
+    if fiscal_year is None:
+        raise ValueError("Filing record is missing fiscal_year")
+
+    sections = filing.get("sections", [])
+    suppliers = filing.get("suppliers", [])
+    risks = filing.get("risk_factors") or filing.get("risks", [])
+
+    if not isinstance(sections, list):
+        raise ValueError("sections must be a list")
+
+    if not isinstance(suppliers, list):
+        raise ValueError("suppliers must be a list")
+
+    if not isinstance(risks, list):
+        raise ValueError("risks must be a list")
+
+    return {
+        **filing,
+        "ticker": str(ticker).strip().upper(),
+        "fiscal_year": int(fiscal_year),
+        "sections": sections,
+        "suppliers": suppliers,
+        "risk_factors": risks,
+    }
+
+
+
 def _ingest_single_filing(
     driver: Driver,
     database: str,
@@ -377,7 +427,8 @@ def _ingest_single_filing(
     filing: dict[str, Any],
 ) -> None:
     """Ingest one cached SEC filing with SHA-256 delta embedding and atomic writes."""
-    raw_ticker = str(filing["ticker"]).upper().strip()
+    filing = normalize_filing_record(filing)
+    raw_ticker = filing["ticker"]
     entity = resolve_entity(raw_ticker, fallback_name=filing.get("company_name"))
     if not entity["is_public"]:
         logger.warning("Skipping non-canonical ticker %s (add to CANONICAL_ENTITIES).", raw_ticker)
@@ -391,6 +442,11 @@ def _ingest_single_filing(
 
     # 1. Build chunks + read existing Neo4j hashes (short read tx)
     prepared_chunks = _build_chunk_records(filing, ticker, fiscal_year, embedding_model)
+    if not prepared_chunks:
+        raise ValueError(
+            f"[{ticker} FY{fiscal_year}] "
+            "No chunks generated. Refusing to modify existing Neo4j data."
+        )
     existing_hashes = _fetch_existing_hashes(driver, database, ticker, fiscal_year)
     changed_chunks, stale_ids = plan_chunk_delta(prepared_chunks, existing_hashes)
 
@@ -434,8 +490,6 @@ def _ingest_single_filing(
 #
 # CLI Entrypoint
 #
-
-
 def main() -> None:
     repo_root = Path(__file__).resolve().parents[1]
     load_dotenv(repo_root / ".env", override=True)
