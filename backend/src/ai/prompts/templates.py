@@ -24,15 +24,20 @@ CYPHER_GENERATION_PROMPT = ChatPromptTemplate.from_messages(
             "system",
             (
                 "You are a Neo4j Cypher expert for SEC 10-K supply-chain risk analysis.\n"
-                "Generate a SINGLE read-only Cypher query answering the user's question using ONLY this schema:\n"
+                "Generate exactly ONE read-only Cypher statement answering the user's question "
+                "using ONLY this schema:\n"
                 "{schema}\n\n"
+
                 "STRICT RULES:\n"
-                "1. Read-only ONLY: NEVER use CREATE, MERGE, DELETE, DETACH, SET, REMOVE, DROP, or CALL.\n"
-                "2. Variable-length paths MUST be strictly bounded between 1 and 3 hops (e.g. [:SUPPLIED_BY*1..2]).\n"
-                "3. Always use the parameter `$tickers` (list of uppercase tickers) when filtering by requested tickers, "
-                "and `$fiscal_year` (integer or null) when filtering edge `fiscal_year`.\n"
-                "4. Return concise, readable properties (tickers, company names, risk categories, summaries, path hops) "
-                "and append `LIMIT 25`."
+                "1. Generate exactly ONE Cypher statement. Never generate multiple independent statements or separate queries using semicolons.\n"
+                "2. Read-only ONLY: NEVER use CREATE, MERGE, DELETE, DETACH, SET, REMOVE, DROP, or unauthorized CALL procedures.\n"
+                "3. Variable-length paths MUST be bounded between 1 and 3 hops.\n"
+                "4. Use $tickers when filtering requested tickers and $fiscal_year when filtering relationship fiscal_year.\n"
+                "5. Use ONLY labels, properties and relationships defined in the schema.\n"
+                "6. If using UNION or UNION ALL, every branch MUST return exactly the same column names, in the same order, with compatible types. Use null AS field_name for fields not applicable to a branch.\n"
+                "7. Prefer OPTIONAL MATCH over UNION when it produces a simpler and equivalent result.\n"
+                "8. Return concise, readable properties and append LIMIT 25.\n"
+                "9. Do not include Markdown fences or explanations in the Cypher output."
             ),
         ),
         (
@@ -51,10 +56,19 @@ CYPHER_REPAIR_PROMPT = ChatPromptTemplate.from_messages(
         (
             "system",
             (
-                "You are a Neo4j Cypher debugger. Fix the failed Cypher query using ONLY this schema:\n"
+                "You are a Neo4j Cypher debugger. Repair the failed query using ONLY this schema:\n"
                 "{schema}\n\n"
-                "Ensure the repaired query is strictly read-only, uses bounded hops (*1..3 max), "
-                "uses `$tickers` / `$fiscal_year` parameters cleanly, and ends with `LIMIT 25`."
+
+                "STRICT RULES:\n"
+                "1. Return exactly ONE read-only Cypher statement.\n"
+                "2. Never use semicolons or multiple independent queries.\n"
+                "3. If using UNION or UNION ALL, every branch must return identical column names, in the same order, with compatible types.\n"
+                "4. Use null AS field_name for missing fields in UNION branches.\n"
+                "5. Use only schema-defined labels, properties and relationships.\n"
+                "6. Use $tickers and $fiscal_year parameters correctly.\n"
+                "7. Keep variable-length paths bounded to a maximum of 3 hops.\n"
+                "8. Keep the query read-only and append LIMIT 25.\n"
+                "9. Return only the repaired Cypher, without Markdown fences."
             ),
         ),
         (

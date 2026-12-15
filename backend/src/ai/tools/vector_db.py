@@ -3,6 +3,7 @@ import re
 import tempfile
 from typing import Any, Protocol
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from langchain_openai import OpenAIEmbeddings
 
 from src.ai.state import RetrievedChunk
@@ -176,20 +177,31 @@ class HybridRetriever:
 
         query_embedding = self._embeddings.embed_query(query)
 
-        vector_hits = self._run_vector_search(
-            embedding=query_embedding,
-            tickers=normalized_tickers,
-            fiscal_year=fiscal_year,
-            index_fetch_k=self._vector_index_fetch_k,
-            candidate_limit=self._vector_candidate_limit,
-        )
+        # Run independent vector and BM25 searches concurrently.
+        with ThreadPoolExecutor(
+            max_workers=2,
+            thread_name_prefix="hybrid-retrieval",
+        ) as executor:
 
-        bm25_hits = self._run_bm25_search(
-            query=query,
-            tickers=normalized_tickers,
-            fiscal_year=fiscal_year,
-            candidate_limit=self._bm25_candidate_limit,
-        )
+            vector_future = executor.submit(
+                self._run_vector_search,
+                embedding=query_embedding,
+                tickers=normalized_tickers,
+                fiscal_year=fiscal_year,
+                index_fetch_k=self._vector_index_fetch_k,
+                candidate_limit=self._vector_candidate_limit,
+            )
+
+            bm25_future = executor.submit(
+                self._run_bm25_search,
+                query=query,
+                tickers=normalized_tickers,
+                fiscal_year=fiscal_year,
+                candidate_limit=self._bm25_candidate_limit,
+            )
+
+            vector_hits = vector_future.result()
+            bm25_hits = bm25_future.result()
 
         if not vector_hits and normalized_tickers:
             logger.info(

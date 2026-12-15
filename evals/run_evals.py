@@ -192,7 +192,7 @@ def _evaluate_case(
         logger.error("[%s] Execution failed: %s", case_id, exc)
         return {"id": case_id, "bucket": bucket, "should_refuse": should_refuse, "error": str(exc)}
 
-    brief = str(result.get("risk_brief", ""))
+    brief = str(result.get("synthesis") or result.get("risk_brief") or "")
     chunks = list(result.get("vector_chunks") or [])
     records = list(result.get("graph_records") or [])
 

@@ -1,7 +1,6 @@
 import pytest
 from pipelines.entity_resolver import resolve_entity
-from pipelines.ingest_10k import build_chunk_id, compute_content_hash
-
+from pipelines.ingest_10k import compute_chunk_hash
 
 @pytest.mark.parametrize(
     "alias",
@@ -27,8 +26,8 @@ def test_private_supplier_generates_deterministic_id() -> None:
     assert e1.is_public is False
 
 
-def test_chunk_id_and_hash_are_deterministic() -> None:
-    id1 = build_chunk_id("0001045810", 2025, "Item 1A - Risk Factors", 0)
-    id2 = build_chunk_id("0001045810", 2025, "Item 1A - Risk Factors", 0)
-    assert id1 == id2 == "0001045810_FY2025_ITEM_1A___RISK_FACTORS_0000"
-    assert compute_content_hash("test") == compute_content_hash("test")
+def test_chunk_hash_is_deterministic() -> None:
+    hash1 = compute_chunk_hash("test", "This is a test chunk", 'gpt-mini')
+    hash2 = compute_chunk_hash("test", "This is a test chunk", 'gpt-mini')
+
+    assert hash1 == hash2
