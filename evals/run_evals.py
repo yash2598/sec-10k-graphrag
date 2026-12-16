@@ -1,4 +1,3 @@
-# evals/run_evals.py
 """Unified Evaluation Runner: Deterministic Gates + IR Metrics + EvalOps (USD/INR) + DeepEval RAG Triad."""
 
 import argparse

@@ -10,16 +10,20 @@ class RetrievedChunk(TypedDict):
     section: str
     text: str
     rrf_score: float
-    sources: list[str]  # e.g. ["vector", "bm25"]
+    sources: list[str]
 
 
 class GraphState(TypedDict, total=False):
-    """Shared state passed across the parallel LangGraph StateGraph."""
+    """Shared state passed across the scope-guarded parallel StateGraph."""
 
     # Inputs (required at invocation)
     query: Required[str]
     tickers: list[str]
     fiscal_year: int | None
+
+    # Scope and policy routing
+    scope_status: str
+    scope_reason: str | None
 
     # Vector + BM25 branch outputs
     vector_chunks: list[RetrievedChunk]

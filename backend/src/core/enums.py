@@ -42,6 +42,7 @@ class HealthStatus(StrEnum):
 class GraphNode(StrEnum):
     """LangGraph node identifiers for the parallel diamond workflow."""
 
+    SCOPE_GUARD = "scope_guard"
     VECTOR_RETRIEVER = "vector_retriever"
     GRAPH_TRAVERSER = "graph_traverser"
     SYNTHESIZER = "synthesizer"
