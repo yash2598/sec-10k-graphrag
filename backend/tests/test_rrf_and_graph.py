@@ -67,3 +67,70 @@ def test_hybrid_retriever_falls_back_to_rrf_when_reranker_fails() -> None:
     )
     results = retriever.search("ASML EUV risk", top_k=1)
     assert [r["chunk_id"] for r in results] == ["c0"]
+
+def test_multi_ticker_retrieval_recovers_missing_issuer() -> None:
+    nvda_hits = [
+        {
+            "chunk_id": "nvda_1",
+            "ticker": "NVDA",
+            "fiscal_year": 2025,
+            "section": "Item 1A",
+            "text": "NVIDIA supply chain risk",
+            "score": 0.95,
+        },
+        {
+            "chunk_id": "nvda_2",
+            "ticker": "NVDA",
+            "fiscal_year": 2025,
+            "section": "Item 1A",
+            "text": "NVIDIA manufacturing risk",
+            "score": 0.90,
+        },
+    ]
+
+    amd_hits = [
+        {
+            "chunk_id": "amd_1",
+            "ticker": "AMD",
+            "fiscal_year": 2025,
+            "section": "Item 1A",
+            "text": "AMD wafer supply risk",
+            "score": 0.85,
+        },
+    ]
+
+    class _StubNeo4j:
+        def run_read(
+            self,
+            cypher: str,
+            params: dict[str, Any] | None = None,
+        ) -> list[dict[str, Any]]:
+
+            if "vector.queryNodes" in cypher:
+                return nvda_hits
+
+            if "vector.similarity.cosine" in cypher:
+                assert params is not None
+                assert params["tickers"] == ["AMD"]
+                return amd_hits
+
+            return []
+
+    class _StubEmbeddings:
+        def embed_query(self, text: str) -> list[float]:
+            return [0.1] * 4
+
+    retriever = HybridRetriever(
+        neo4j_client=_StubNeo4j(),  # type: ignore[arg-type]
+        embeddings=_StubEmbeddings(),  # type: ignore[arg-type]
+    )
+
+    results = retriever.search(
+        query="shared semiconductor supply chain risks",
+        tickers=["NVDA", "AMD"],
+        fiscal_year=2025,
+        top_k=2,
+    )
+
+    assert len(results) == 2
+    assert {chunk["ticker"] for chunk in results} == {"NVDA", "AMD"}

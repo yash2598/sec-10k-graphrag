@@ -11,6 +11,10 @@ from src.ai.tools.neo4j_db import Neo4jReadClient
 from src.ai.tools.vector_db import FlashRankReranker, HybridRetriever
 from src.core.config import Settings
 from src.core.enums import GraphNode
+import logging
+from time import perf_counter
+
+logger = logging.getLogger(__name__)
 
 
 # These patterns intentionally target clear policy/scope violations.
@@ -132,19 +136,31 @@ def build_risk_graph(
             rerank_candidates=settings.rerank_candidates,
         )
 
-    if traverser is None or synthesizer is None:
-        llm = ChatOpenAI(
+    
+    if traverser is None:
+        traverser_llm = ChatOpenAI(
             model=settings.llm_model,
             temperature=0.0,
             api_key=settings.openai_api_key,  # type: ignore[arg-type]
-            timeout=30,
+            timeout=12.0,
+            max_retries=0,
+        )
+        traverser = GraphTraverserAgent(
+            neo4j_client=neo4j_client,
+            llm=traverser_llm,
             max_retries=1,
         )
-        traverser = traverser or GraphTraverserAgent(
-            neo4j_client=neo4j_client,
-            llm=llm,
+
+    if synthesizer is None:
+        synthesizer_llm = ChatOpenAI(
+            model=settings.llm_model,
+            temperature=0.0,
+            api_key=settings.openai_api_key,  # type: ignore[arg-type]
+            timeout=30.0,
+            max_retries=1,
         )
-        synthesizer = synthesizer or RiskSynthesizerAgent(llm=llm)
+        synthesizer = RiskSynthesizerAgent(llm=synthesizer_llm)
+
 
     def scope_guard_node(state: GraphState) -> dict[str, Any]:
         allowed, category, message = _scope_decision(state["query"])
@@ -170,29 +186,69 @@ def build_risk_graph(
             else "refuse"
         )
 
+    
     def vector_node(state: GraphState) -> dict[str, Any]:
-        chunks = retriever.search(
-            query=state["query"],
-            tickers=state.get("tickers"),
-            fiscal_year=state.get("fiscal_year"),
-        )
-        return {"vector_chunks": chunks}
+        started = perf_counter()
+        try:
+            chunks = retriever.search(
+                query=state["query"],
+                tickers=state.get("tickers"),
+                fiscal_year=state.get("fiscal_year"),
+            )
+            logger.info(
+                "LATENCY stage=vector_retrieval duration_ms=%.2f chunks=%d",
+                (perf_counter() - started) * 1000,
+                len(chunks),
+            )
+            return {"vector_chunks": chunks}
+        except Exception:
+            logger.exception(
+                "LATENCY stage=vector_retrieval failed duration_ms=%.2f",
+                (perf_counter() - started) * 1000,
+            )
+            raise
 
     def graph_node(state: GraphState) -> dict[str, Any]:
-        return traverser.run(
-            query=state["query"],
-            tickers=state.get("tickers"),
-            fiscal_year=state.get("fiscal_year"),
-        )
+        started = perf_counter()
+        try:
+            result = traverser.run(
+                query=state["query"],
+                tickers=state.get("tickers"),
+                fiscal_year=state.get("fiscal_year"),
+            )
+            logger.info(
+                "LATENCY stage=graph_traversal duration_ms=%.2f",
+                (perf_counter() - started) * 1000,
+            )
+            return result
+        except Exception:
+            logger.exception(
+                "LATENCY stage=graph_traversal failed duration_ms=%.2f",
+                (perf_counter() - started) * 1000,
+            )
+            raise
 
     def synthesizer_node(state: GraphState) -> dict[str, Any]:
-        brief = synthesizer.run(
-            query=state["query"],
-            vector_chunks=state.get("vector_chunks", []),
-            graph_records=state.get("graph_records", []),
-            graph_degraded=state.get("graph_degraded", False),
-        )
-        return {"synthesis": brief}
+        started = perf_counter()
+        try:
+            brief = synthesizer.run(
+                query=state["query"],
+                vector_chunks=state.get("vector_chunks", []),
+                graph_records=state.get("graph_records", []),
+                graph_degraded=state.get("graph_degraded", False),
+            )
+            logger.info(
+                "LATENCY stage=synthesis duration_ms=%.2f",
+                (perf_counter() - started) * 1000,
+            )
+            return {"synthesis": brief}
+        except Exception:
+            logger.exception(
+                "LATENCY stage=synthesis failed duration_ms=%.2f",
+                (perf_counter() - started) * 1000,
+            )
+            raise
+
 
     def retrieval_dispatch_node(state: GraphState) -> dict[str, Any]:
         """Dispatch marker for the parallel retrieval branches."""

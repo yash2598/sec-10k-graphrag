@@ -69,6 +69,43 @@ def reciprocal_rank_fusion(
         for r in ranked[:top_k]
     ]
 
+def select_with_ticker_coverage(
+    ranked: list[RetrievedChunk],
+    candidates: list[RetrievedChunk],
+    tickers: list[str],
+    top_k: int,
+) -> list[RetrievedChunk]:
+    """Preserve issuer coverage without losing the ranking of other results."""
+    if not tickers:
+        return ranked[:top_k]
+
+    ordered = ranked + candidates
+    best_by_ticker: dict[str, RetrievedChunk] = {}
+
+    for chunk in ordered:
+        best_by_ticker.setdefault(chunk["ticker"].upper(), chunk)
+
+    selected: list[RetrievedChunk] = []
+    selected_ids: set[str] = set()
+
+    # Reserve one result per requested ticker when evidence is available.
+    for ticker in tickers[:top_k]:
+        chunk = best_by_ticker.get(ticker)
+        if chunk and chunk["chunk_id"] not in selected_ids:
+            selected.append(chunk)
+            selected_ids.add(chunk["chunk_id"])
+
+    # Fill remaining positions according to ranking.
+    for chunk in ordered:
+        if len(selected) >= top_k:
+            break
+
+        if chunk["chunk_id"] not in selected_ids:
+            selected.append(chunk)
+            selected_ids.add(chunk["chunk_id"])
+
+    return selected[:top_k]
+
 
 class ChunkReranker(Protocol):
     """Protocol for Stage-2 cross-encoder rerankers (enables offline unit testing)."""
@@ -163,21 +200,17 @@ class HybridRetriever:
         if top_k <= 0:
             raise ValueError("top_k must be greater than zero.")
 
-        normalized_tickers = [
+        normalized_tickers = list(dict.fromkeys(
             ticker.strip().upper()
             for ticker in (tickers or [])
             if ticker and ticker.strip()
-        ]
+        ))
 
-        rrf_limit = (
-            max(top_k, self._rerank_candidates)
-            if self._reranker
-            else top_k
-        )
+        rerank_pool_size = max(top_k, self._rerank_candidates)
 
         query_embedding = self._embeddings.embed_query(query)
 
-        # Run independent vector and BM25 searches concurrently.
+        # Vector and BM25 retrieval run concurrently.
         with ThreadPoolExecutor(
             max_workers=2,
             thread_name_prefix="hybrid-retrieval",
@@ -203,18 +236,40 @@ class HybridRetriever:
             vector_hits = vector_future.result()
             bm25_hits = bm25_future.result()
 
-        if not vector_hits and normalized_tickers:
+        # Identify requested issuers missing from BOTH retrieval paths.
+        available_tickers = {
+            str(hit["ticker"]).upper()
+            for hit in vector_hits + bm25_hits
+            if hit.get("ticker")
+        }
+
+        missing_tickers = [
+            ticker
+            for ticker in normalized_tickers
+            if ticker not in available_tickers
+        ]
+
+        # Exact cosine fallback runs only for missing issuers.
+        if missing_tickers:
             logger.info(
-                "Vector index returned no filtered hits for %s; "
-                "trying ticker-scoped exact cosine fallback.",
-                normalized_tickers,
+                "No retrieval candidates for tickers %s; "
+                "running scoped cosine fallback.",
+                missing_tickers,
             )
 
-            vector_hits = self._run_scoped_exact_vector_search(
+            fallback_hits = self._run_scoped_exact_vector_search(
                 embedding=query_embedding,
-                tickers=normalized_tickers,
+                tickers=missing_tickers,
                 fiscal_year=fiscal_year,
                 limit=self._vector_candidate_limit,
+            )
+
+            vector_hits.extend(fallback_hits)
+
+            # Keep the combined vector candidates globally score-ordered.
+            vector_hits.sort(
+                key=lambda hit: float(hit["score"]),
+                reverse=True,
             )
 
         if self._min_vector_score is not None:
@@ -224,19 +279,21 @@ class HybridRetriever:
                 if float(hit["score"]) >= self._min_vector_score
             ]
 
-        # Step 6: Fuse both ranked lists.
+        # Keep the complete fused candidate pool for coverage selection.
         fused = reciprocal_rank_fusion(
             vector_hits=vector_hits,
             bm25_hits=bm25_hits,
             rrf_k=self._rrf_k,
-            top_k=rrf_limit,
+            top_k=len(vector_hits) + len(bm25_hits),
         )
+
+        ranked = fused[:top_k]
 
         if self._reranker and len(fused) > 1:
             try:
-                return self._reranker.rerank(
+                ranked = self._reranker.rerank(
                     query=query,
-                    chunks=fused,
+                    chunks=fused[:rerank_pool_size],
                     top_k=top_k,
                 )
 
@@ -246,7 +303,12 @@ class HybridRetriever:
                     "falling back to RRF ordering."
                 )
 
-        return fused[:top_k]
+        return select_with_ticker_coverage(
+            ranked=ranked,
+            candidates=fused,
+            tickers=normalized_tickers,
+            top_k=top_k,
+        )
 
     def _run_vector_search(
         self,
@@ -298,21 +360,45 @@ class HybridRetriever:
         fiscal_year: int | None,
         limit: int,
     ) -> list[dict[str, Any]]:
+        """
+        Retrieve the top cosine-similar chunks independently for each
+        missing ticker. Prevents one issuer from consuming the limit.
+        """
         cypher = """
+        UNWIND $tickers AS ticker
+
         MATCH (node:Chunk)
-        WHERE node.ticker IN $tickers
+        WHERE node.ticker = ticker
           AND ($fiscal_year IS NULL OR node.fiscal_year = $fiscal_year)
           AND node.embedding IS NOT NULL
-        WITH node, vector.similarity.cosine(node.embedding, $embedding) AS score
-        RETURN node.chunk_id AS chunk_id,
-               node.ticker AS ticker,
-               node.fiscal_year AS fiscal_year,
-               node.section AS section,
-               node.text AS text,
-               score
+
+        WITH ticker, node,
+             vector.similarity.cosine(node.embedding, $embedding) AS score
+        WHERE score IS NOT NULL
+
+        ORDER BY ticker, score DESC
+
+        WITH ticker, collect({
+            chunk_id: node.chunk_id,
+            ticker: node.ticker,
+            fiscal_year: node.fiscal_year,
+            section: node.section,
+            text: node.text,
+            score: score
+        })[0..$limit] AS ticker_hits
+
+        UNWIND ticker_hits AS hit
+
+        RETURN hit.chunk_id AS chunk_id,
+               hit.ticker AS ticker,
+               hit.fiscal_year AS fiscal_year,
+               hit.section AS section,
+               hit.text AS text,
+               hit.score AS score
+
         ORDER BY score DESC
-        LIMIT $limit
         """
+
         return self._neo4j.run_read(
             cypher,
             {
