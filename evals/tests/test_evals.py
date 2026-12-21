@@ -1,11 +1,17 @@
+
 from pathlib import Path
 
-from evals.metrics import check_quality_gates, compute_citation_accuracy, compute_entity_recall
+from evals.metrics import (
+    check_quality_gates,
+    compute_citation_accuracy,
+    compute_entity_recall,
+)
 from evals.run_evals import run_evaluation
 
 
 def test_deterministic_entity_and_citation_metrics() -> None:
     text = "First-order risk is TSMC; second-order risk is ASML [NVDA - FY2025 Item 1A]."
+
     assert compute_entity_recall(text, ["TSMC", "ASML", "AMD"]) == round(2 / 3, 4)
     assert compute_citation_accuracy(text, ["NVDA", "AMD"]) == 0.5
 
@@ -27,12 +33,17 @@ def test_quality_gates_detect_regressions() -> None:
     assert check_quality_gates(good_summary) == []
 
 
-def test_mock_evaluation_runner_generates_report(tmp_path: Path) -> None:
-    dataset = Path(__file__).resolve().parents[1] / "golden_dataset.json"
-    report_out = tmp_path / "eval_report.json"
 
-    summary, failures = run_evaluation(dataset, report_out, mode="mock")
-    assert summary["total_cases"] == 4
-    assert summary["avg_faithfulness"] == 1.0
-    assert failures == []
-    assert report_out.exists()
+def test_mock_evaluation_runner_generates_report() -> None:
+    dataset = Path(__file__).resolve().parents[1] / "golden_dataset.json"
+
+    report = run_evaluation(
+        mode="mock",
+        dataset_path=dataset,
+    )
+
+    assert report["deterministic"]["total_cases"] == 20
+    assert report["deterministic"]["error_cases"] == 0
+    assert report["mode"] == "mock"
+    assert report["gate_failures"] == []
+    assert report["gate_passed"] is True
