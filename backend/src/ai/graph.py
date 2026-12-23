@@ -125,41 +125,46 @@ def build_risk_graph(
             if settings.enable_reranker
             else None
         )
+        
         retriever = HybridRetriever(
             neo4j_client=neo4j_client,
             embeddings=embeddings,
             vector_index=settings.vector_index_name,
             fulltext_index=settings.fulltext_index_name,
             rrf_k=settings.rrf_k,
+            vector_index_fetch_k=settings.vector_index_fetch_k,
+            vector_candidate_limit=settings.vector_candidate_limit,
+            bm25_candidate_limit=settings.bm25_candidate_limit,
             min_vector_score=settings.min_vector_score,
             reranker=reranker,
             rerank_candidates=settings.rerank_candidates,
         )
 
+
+    
     
     if traverser is None:
-        traverser_llm = ChatOpenAI(
-            model=settings.llm_model,
-            temperature=0.0,
-            api_key=settings.openai_api_key,  # type: ignore[arg-type]
-            timeout=12.0,
-            max_retries=0,
-        )
+        # The graph schema is fixed, so use a bounded Cypher query
+        # instead of an additional LLM request.
         traverser = GraphTraverserAgent(
-            neo4j_client=neo4j_client,
-            llm=traverser_llm,
-            max_retries=1,
+            neo4j_client=neo4j_client
         )
+
 
     if synthesizer is None:
         synthesizer_llm = ChatOpenAI(
             model=settings.llm_model,
-            temperature=0.0,
             api_key=settings.openai_api_key,  # type: ignore[arg-type]
+            temperature=0.0,
             timeout=30.0,
             max_retries=1,
+            reasoning_effort="none",
+            max_completion_tokens=350,
+            service_tier=settings.openai_service_tier,
         )
+
         synthesizer = RiskSynthesizerAgent(llm=synthesizer_llm)
+
 
 
     def scope_guard_node(state: GraphState) -> dict[str, Any]:

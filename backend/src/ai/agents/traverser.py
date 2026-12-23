@@ -1,85 +1,139 @@
 
+"""Deterministic, bounded Neo4j traversal for SEC supplier-risk analysis."""
+
+from __future__ import annotations
+
 import logging
-from typing import Any
-
-from langchain_openai import ChatOpenAI
-from neo4j.exceptions import Neo4jError
-from pydantic import BaseModel, Field
-
-from src.ai.prompts.templates import CYPHER_GENERATION_PROMPT, CYPHER_REPAIR_PROMPT
-from src.ai.tools.neo4j_db import CypherSecurityError, Neo4jReadClient
+import re
+from typing import Any, Protocol
 
 logger = logging.getLogger(__name__)
 
-# Only errors that indicate a potentially correctable Cypher statement
-# should trigger another LLM call.
-_REPAIRABLE_NEO4J_ERROR_CODES = frozenset(
-    {
-        "Neo.ClientError.Statement.SyntaxError",
-        "Neo.ClientError.Statement.SemanticError",
-        "Neo.ClientError.Statement.TypeError",
-    }
-)
+
+class ReadOnlyGraphClient(Protocol):
+    """Minimal interface required from the read-only Neo4j client."""
+
+    def run_read(
+        self,
+        cypher: str,
+        params: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]: ...
 
 
-class GeneratedCypher(BaseModel):
-    """Structured LLM output containing a read-only Cypher statement."""
+# Current ingestion uses DEPENDS_ON and HAS_RISK.
+# Legacy relationship names are retained for compatibility with older DBs.
+GRAPH_TRAVERSAL_CYPHER = """
+    MATCH (company:Company)
+    WHERE company.ticker IN $tickers
 
-    cypher: str = Field(
-        ...,
-        min_length=1,
-        description="One valid read-only Neo4j Cypher statement without Markdown fences.",
-    )
-    reasoning: str = Field(
-        ...,
-        description="Brief explanation of the graph traversal path.",
-    )
+    OPTIONAL MATCH path =
+        (company)-[:DEPENDS_ON|SUPPLIED_BY*1..2]->(supplier:Supplier)
+    WHERE $fiscal_year IS NULL
+    OR all(edge IN relationships(path) WHERE edge.fiscal_year = $fiscal_year)
+
+    WITH company,
+        collect(
+            DISTINCT CASE
+                WHEN path IS NULL THEN null
+                ELSE {
+                    entities: [
+                        node IN nodes(path)
+                        | coalesce(node.ticker, node.name, node.cik, 'Unknown')
+                    ],
+                    edges: [
+                        edge IN relationships(path)
+                        | {
+                            type: type(edge),
+                            fiscal_year: edge.fiscal_year,
+                            dependency_type: coalesce(
+                                edge.dependency_type,
+                                edge.section
+                            ),
+                            criticality: edge.criticality,
+                            evidence: substring(
+                                coalesce(edge.evidence, edge.summary, ''),
+                                0,
+                                400
+                            )
+                        }
+                    ]
+                }
+            END
+        )[0..12] AS dependency_paths
+
+    OPTIONAL MATCH
+        (company)-[risk_edge:HAS_RISK|EXPOSED_TO]->(risk:RiskFactor)
+    WHERE $fiscal_year IS NULL
+    OR coalesce(risk.fiscal_year, risk_edge.fiscal_year) = $fiscal_year
+
+    RETURN
+        company.ticker AS ticker,
+        company.name AS company,
+        dependency_paths,
+        collect(
+            DISTINCT CASE
+                WHEN risk IS NULL THEN null
+                ELSE {
+                    category: risk.category,
+                    severity: coalesce(risk.severity, risk_edge.severity),
+                    summary: coalesce(risk.summary, risk_edge.summary),
+                    fiscal_year: coalesce(
+                        risk.fiscal_year,
+                        risk_edge.fiscal_year
+                    )
+                }
+            END
+        )[0..8] AS risk_factors
+    ORDER BY ticker
+    LIMIT 10
+    """.strip()
+
+
+_COMPANY_ALIASES: dict[str, tuple[str, ...]] = {
+    "NVDA": ("NVDA", "NVIDIA"),
+    "AAPL": ("AAPL", "APPLE"),
+    "AMD": ("AMD", "ADVANCED MICRO DEVICES"),
+    "TSM": ("TSM", "TSMC", "TAIWAN SEMICONDUCTOR"),
+    "ASML": ("ASML", "ASML HOLDING"),
+    "MSFT": ("MSFT", "MICROSOFT"),
+}
+
+
+def _infer_tickers(query: str) -> list[str]:
+    """Resolve known issuers mentioned in a query."""
+    normalized = query.upper()
+
+    matches = [
+        ticker
+        for ticker, aliases in _COMPANY_ALIASES.items()
+        if any(
+            re.search(rf"\b{re.escape(alias)}\b", normalized)
+            for alias in aliases
+        )
+    ]
+
+    return sorted(matches)
 
 
 class GraphTraverserAgent:
-    """
-    Generates and executes bounded, read-only Cypher.
+    """Execute one fixed, parameterized, read-only graph query."""
 
-    Performs at most one repair for explicitly classified Cypher errors.
-    Does not retry security violations, LLM failures, or transient database
-    failures. Returns graceful degradation when graph retrieval fails.
-    """
-
-    def __init__(
-        self,
-        neo4j_client: Neo4jReadClient,
-        llm: ChatOpenAI,
-        max_retries: int = 1,
-    ) -> None:
-        if max_retries not in (0, 1):
-            raise ValueError("max_retries must be 0 or 1.")
-
+    def __init__(self, neo4j_client: ReadOnlyGraphClient) -> None:
         self._neo4j = neo4j_client
-        self._max_retries = max_retries
-
-        structured_llm = llm.with_structured_output(GeneratedCypher)
-        self._gen_chain = CYPHER_GENERATION_PROMPT | structured_llm
-        self._repair_chain = CYPHER_REPAIR_PROMPT | structured_llm
-
-    @staticmethod
-    def _is_repairable_error(exc: Exception) -> bool:
-        """Return True only for known Neo4j statement errors."""
-        return (
-            isinstance(exc, Neo4jError)
-            and getattr(exc, "code", None) in _REPAIRABLE_NEO4J_ERROR_CODES
-        )
 
     @staticmethod
     def _degraded_result(
         cypher: str,
-        error: str,
-        retry_count: int,
+        exc: Exception,
     ) -> dict[str, Any]:
-        """Return a consistent response when graph retrieval is unavailable."""
+        logger.exception("Deterministic graph traversal failed.")
+
         return {
             "cypher_query": cypher,
-            "cypher_error": error,
-            "retry_count": retry_count,
+            "cypher_error": (
+                f"Graph traversal failed: {type(exc).__name__}"
+            ),
+            "retry_count": 0,
             "graph_records": [],
             "graph_degraded": True,
         }
@@ -90,6 +144,7 @@ class GraphTraverserAgent:
         tickers: list[str] | None = None,
         fiscal_year: int | None = None,
     ) -> dict[str, Any]:
+
         normalized_tickers = sorted(
             {
                 ticker.strip().upper()
@@ -98,119 +153,48 @@ class GraphTraverserAgent:
             }
         )
 
+        # Infer known companies only when the request has no explicit scope.
+        if not normalized_tickers:
+            normalized_tickers = _infer_tickers(query)
+
+        # Never run a graph-wide traversal without a known issuer scope.
+        if not normalized_tickers:
+            return {
+                "cypher_query": "",
+                "cypher_error": None,
+                "retry_count": 0,
+                "graph_records": [],
+                "graph_degraded": False,
+            }
+
         params: dict[str, Any] = {
             "tickers": normalized_tickers,
             "fiscal_year": fiscal_year,
         }
 
-        # Stage 1: Generate Cypher. Do not retry an LLM/API failure here.
         try:
-            generated = self._gen_chain.invoke(
-                {
-                    "query": query,
-                    "tickers": normalized_tickers,
-                    "fiscal_year": fiscal_year,
-                }
+            records = self._neo4j.run_read(
+                GRAPH_TRAVERSAL_CYPHER,
+                params,
             )
 
-            if not isinstance(generated, GeneratedCypher):
-                raise TypeError(
-                    "Cypher generation returned an unexpected output type."
-                )
+            useful_records = [
+                record
+                for record in records
+                if record.get("dependency_paths")
+                or record.get("risk_factors")
+            ]
 
-            cypher = generated.cypher.strip()
+            return {
+                "cypher_query": GRAPH_TRAVERSAL_CYPHER,
+                "cypher_error": None,
+                "retry_count": 0,
+                "graph_records": useful_records,
+                "graph_degraded": False,
+            }
 
         except Exception as exc:
-            logger.exception("Cypher generation failed.")
             return self._degraded_result(
-                cypher="",
-                error=f"Cypher generation failed: {type(exc).__name__}",
-                retry_count=0,
+                GRAPH_TRAVERSAL_CYPHER,
+                exc,
             )
-
-        # Stage 2: Execute once, with at most one selective repair.
-        repair_count = 0
-
-        while True:
-            try:
-                records = self._neo4j.run_read(cypher, params)
-
-                return {
-                    "cypher_query": cypher,
-                    "cypher_error": None,
-                    "retry_count": repair_count,
-                    "graph_records": records,
-                    "graph_degraded": False,
-                }
-
-            except CypherSecurityError as exc:
-                # Never ask an LLM to work around a security rejection.
-                logger.warning("Generated Cypher rejected by security guardrails: %s", exc)
-                return self._degraded_result(
-                    cypher=cypher,
-                    error=f"Cypher security validation failed: {exc}",
-                    retry_count=repair_count,
-                )
-
-            except Neo4jError as exc:
-                error_code = getattr(exc, "code", None)
-
-                should_repair = (
-                    self._is_repairable_error(exc)
-                    and repair_count < self._max_retries
-                )
-
-                if not should_repair:
-                    logger.warning(
-                        "Graph query failed; no repair attempted (code=%s).",
-                        error_code,
-                    )
-                    return self._degraded_result(
-                        cypher=cypher,
-                        error=f"Neo4j query failed: {error_code or type(exc).__name__}",
-                        retry_count=repair_count,
-                    )
-
-                repair_count += 1
-                logger.warning(
-                    "Cypher statement error (code=%s). Attempting repair %d/%d.",
-                    error_code,
-                    repair_count,
-                    self._max_retries,
-                )
-
-                try:
-                    repaired = self._repair_chain.invoke(
-                        {
-                            "query": query,
-                            "failed_cypher": cypher,
-                            "error_message": str(exc),
-                        }
-                    )
-
-                    if not isinstance(repaired, GeneratedCypher):
-                        raise TypeError(
-                            "Cypher repair returned an unexpected output type."
-                        )
-
-                    cypher = repaired.cypher.strip()
-
-                except Exception as repair_exc:
-                    logger.exception("Cypher repair failed.")
-                    return self._degraded_result(
-                        cypher=cypher,
-                        error=f"Cypher repair failed: {type(repair_exc).__name__}",
-                        retry_count=repair_count,
-                    )
-
-            except Exception as exc:
-                # Driver/network/runtime failures are not fixed by rewriting Cypher.
-                logger.exception(
-                    "Unexpected graph traversal failure (%s).",
-                    type(exc).__name__,
-                )
-                return self._degraded_result(
-                    cypher=cypher,
-                    error=f"Graph traversal failed: {type(exc).__name__}",
-                    retry_count=repair_count,
-                )

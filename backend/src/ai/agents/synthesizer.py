@@ -152,6 +152,22 @@ class RiskSynthesizerAgent:
         graph_records: list[dict[str, Any]],
         graph_degraded: bool,
     ) -> str:
+        
+        # Avoid an LLM call when retrieval returned no supporting evidence.
+        if not vector_chunks and not graph_records:
+            if graph_degraded:
+                return (
+                    "I couldn't retrieve supporting filing excerpts, and graph "
+                    "traversal was unavailable. I can't provide a filing-grounded "
+                    "risk assessment without evidence."
+                )
+
+            return (
+                "I couldn't find supporting evidence in the indexed SEC filings "
+                "or supply-chain graph for this query. I can't provide a "
+                "filing-grounded risk assessment without evidence."
+            )
+
         graph_status = (
             "DEGRADED (Vector-only fallback active)"
             if graph_degraded

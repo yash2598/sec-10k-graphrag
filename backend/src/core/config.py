@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from typing import Literal
 
 
 class Settings(BaseSettings):
@@ -27,7 +28,11 @@ class Settings(BaseSettings):
     # LLM, Embedding & Hybrid Retrieval parameters
     openai_api_key: str = Field(..., description="OpenAI API key")
     embedding_model: str = "text-embedding-3-small"
-    llm_model: str = "gpt-4o-mini"
+    llm_model: str = "gpt-6-luna"
+    openai_service_tier: Literal["default", "fast"] = Field(
+        default="default",
+        alias="OPENAI_SERVICE_TIER",
+    )
 
     # Reciprocal Rank Fusion
     rrf_k: int = Field(default=60, ge=1)

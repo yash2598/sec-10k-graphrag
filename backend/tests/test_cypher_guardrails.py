@@ -1,6 +1,7 @@
 # backend/tests/test_cypher_guardrails.py
 import pytest
 from src.ai.tools.neo4j_db import CypherSecurityError, sanitize_cypher
+from src.ai.agents.traverser import GRAPH_TRAVERSAL_CYPHER
 
 
 @pytest.mark.parametrize(
@@ -36,3 +37,6 @@ def test_sanitize_cypher_blocks_unsafe_queries(unsafe_query: str) -> None:
 )
 def test_sanitize_cypher_allows_safe_read_queries(safe_query: str) -> None:
     assert sanitize_cypher(safe_query) == safe_query
+
+def test_deterministic_graph_query_passes_read_only_guardrails() -> None:
+    assert sanitize_cypher(GRAPH_TRAVERSAL_CYPHER) == GRAPH_TRAVERSAL_CYPHER

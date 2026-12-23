@@ -5,10 +5,12 @@ from typing import Any, Protocol
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from langchain_openai import OpenAIEmbeddings
+from time import perf_counter
 
 from src.ai.state import RetrievedChunk
 from src.ai.tools.neo4j_db import Neo4jReadClient
 from src.core.enums import RetrievalSource
+
 
 logger = logging.getLogger(__name__)
 
@@ -208,8 +210,15 @@ class HybridRetriever:
 
         rerank_pool_size = max(top_k, self._rerank_candidates)
 
+        embedding_started = perf_counter()
         query_embedding = self._embeddings.embed_query(query)
 
+        logger.info(
+            "LATENCY stage=query_embedding duration_ms=%.2f",
+            (perf_counter() - embedding_started) * 1000,
+        )
+
+        retrieval_started = perf_counter()
         # Vector and BM25 retrieval run concurrently.
         with ThreadPoolExecutor(
             max_workers=2,
@@ -236,6 +245,14 @@ class HybridRetriever:
             vector_hits = vector_future.result()
             bm25_hits = bm25_future.result()
 
+        logger.info(
+            "LATENCY stage=vector_bm25_parallel duration_ms=%.2f "
+            "vector_hits=%d bm25_hits=%d",
+            (perf_counter() - retrieval_started) * 1000,
+            len(vector_hits),
+            len(bm25_hits),
+        )
+
         # Identify requested issuers missing from BOTH retrieval paths.
         available_tickers = {
             str(hit["ticker"]).upper()
@@ -251,6 +268,7 @@ class HybridRetriever:
 
         # Exact cosine fallback runs only for missing issuers.
         if missing_tickers:
+            fallback_started = perf_counter()
             logger.info(
                 "No retrieval candidates for tickers %s; "
                 "running scoped cosine fallback.",
@@ -265,6 +283,13 @@ class HybridRetriever:
             )
 
             vector_hits.extend(fallback_hits)
+            logger.info(
+                "LATENCY stage=exact_vector_fallback duration_ms=%.2f "
+                "missing_tickers=%d fallback_hits=%d",
+                (perf_counter() - fallback_started) * 1000,
+                len(missing_tickers),
+                len(fallback_hits),
+            )
 
             # Keep the combined vector candidates globally score-ordered.
             vector_hits.sort(
@@ -290,6 +315,7 @@ class HybridRetriever:
         ranked = fused[:top_k]
 
         if self._reranker and len(fused) > 1:
+            rerank_started = perf_counter()
             try:
                 ranked = self._reranker.rerank(
                     query=query,
@@ -302,6 +328,11 @@ class HybridRetriever:
                     "Cross-encoder reranking failed; "
                     "falling back to RRF ordering."
                 )
+            logger.info(
+                "LATENCY stage=reranking duration_ms=%.2f candidates=%d",
+                (perf_counter() - rerank_started) * 1000,
+                min(len(fused), rerank_pool_size),
+            )
 
         return select_with_ticker_coverage(
             ranked=ranked,

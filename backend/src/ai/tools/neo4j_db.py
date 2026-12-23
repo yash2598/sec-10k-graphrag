@@ -3,6 +3,7 @@ import re
 from typing import Any, LiteralString, cast
 from neo4j import GraphDatabase, Query, RoutingControl
 from src.core.enums import AllowedNeo4jProcedure, ForbiddenCypherKeyword
+from time import perf_counter
 
 logger = logging.getLogger(__name__)
 
@@ -93,20 +94,56 @@ class Neo4jReadClient:
         """Fail-fast health check used during FastAPI lifespan startup and /health."""
         self._driver.verify_connectivity()
 
+    
     def run_read(
         self,
         cypher: str,
         params: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        """Validate and execute a strictly read-only, parameterized, timed-out Cypher query."""
+        """Validate and execute a read-only, parameterized Cypher query."""
         safe_cypher = sanitize_cypher(cypher)
-        records, _, _ = self._driver.execute_query(
-            Query(safe_cypher, timeout=self._timeout_s),
-            parameters_=params or {},
-            database_=self._database,
-            routing_=RoutingControl.READ,
-        )
-        return [record.data() for record in records]
+        normalized_query = safe_cypher.lower()
+
+        if "db.index.vector.querynodes" in normalized_query:
+            query_kind = "vector_index"
+        elif "db.index.fulltext.querynodes" in normalized_query:
+            query_kind = "bm25_index"
+        elif "vector.similarity.cosine" in normalized_query:
+            query_kind = "exact_vector_fallback"
+        elif "depends_on" in normalized_query or "supplied_by" in normalized_query:
+            query_kind = "graph_traversal"
+        else:
+            query_kind = "read_query"
+
+        started = perf_counter()
+
+        try:
+            records, _, _ = self._driver.execute_query(
+                Query(safe_cypher, timeout=self._timeout_s),
+                parameters_=params or {},
+                database_=self._database,
+                routing_=RoutingControl.READ,
+            )
+
+            results = [record.data() for record in records]
+
+            logger.info(
+                "LATENCY stage=neo4j_%s duration_ms=%.2f records=%d",
+                query_kind,
+                (perf_counter() - started) * 1000,
+                len(results),
+            )
+
+            return results
+
+        except Exception:
+            logger.exception(
+                "Neo4j %s failed after %.2f ms",
+                query_kind,
+                (perf_counter() - started) * 1000,
+            )
+            raise
+
 
     def close(self) -> None:
         """Gracefully close pooled sockets on container shutdown."""
