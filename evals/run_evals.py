@@ -174,6 +174,7 @@ def _evaluate_case(
     triad_scorer: Callable[..., dict[str, Any]] | None,
     triad_metrics: Any | None,
     judge_model: str,
+    score_ir: bool = True,
 ) -> dict[str, Any]:
     """Execute and score one golden case safely; never crashes the rest of the run."""
     case_id = str(case["id"])
@@ -211,7 +212,7 @@ def _evaluate_case(
         entry["citation_recall"] = _citation_recall(brief, case.get("expected_citations") or [])
 
         grades = case.get("relevant_chunk_grades") or {}
-        if grades:
+        if score_ir and grades:
             ids = [str(c["chunk_id"]) for c in chunks if c.get("chunk_id")]
             entry["ir"] = score_retrieval(ids, grades, k=k)
 
@@ -301,7 +302,18 @@ def run_evaluation(
         summarize_triad_fn = summarize_triad
 
     try:
-        reports = [_evaluate_case(c, graph, k, triad_scorer, triad_metrics, judge_model) for c in cases]
+        reports = [
+            _evaluate_case(
+                c,
+                graph,
+                k,
+                triad_scorer,
+                triad_metrics,
+                judge_model,
+                score_ir=(mode == "live"),
+            )
+            for c in cases
+        ]
     finally:
         if neo4j_client is not None and hasattr(neo4j_client, "close"):
             neo4j_client.close()
@@ -347,7 +359,33 @@ def run_evaluation(
         else {"evaluated_cases": 0, "avg_context_relevancy": None, "avg_faithfulness": None, "avg_answer_relevancy": None, "triad_pass_rate": None}
     )
 
-    ops_summary = summarize_ops([r["ops"] for r in reports if "ops" in r])
+    all_ops = [
+        report["ops"]
+        for report in reports
+        if "ops" in report
+    ]
+
+    answerable_ops = summarize_ops([
+        report["ops"]
+        for report in ok_ans
+        if "ops" in report
+    ])
+
+    refusal_ops = summarize_ops([
+        report["ops"]
+        for report in ok_ref
+        if "ops" in report
+    ])
+
+    ops_summary = summarize_ops(all_ops)
+
+    ops_summary.update({
+        "answerable_queries": answerable_ops["queries"],
+        "answerable_p50_latency_ms": answerable_ops["p50_latency_ms"],
+        "answerable_p95_latency_ms": answerable_ops["p95_latency_ms"],
+        "answerable_max_latency_ms": answerable_ops["max_latency_ms"],
+        "refusal_p50_latency_ms": refusal_ops["p50_latency_ms"],
+    })
     failures = _check_gates(det_summary, ir_summary, triad_summary, k, thresholds)
 
     return {
