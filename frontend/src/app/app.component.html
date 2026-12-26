@@ -28,8 +28,8 @@
       <div class="fy-box">
         <label for="fy">Fiscal Year:</label>
         <select id="fy" [ngModel]="fiscalYear()" (ngModelChange)="fiscalYear.set($event)">
+          <option [ngValue]="2026">FY 2026</option>
           <option [ngValue]="2025">FY 2025</option>
-          <option [ngValue]="2024">FY 2024</option>
           <option [ngValue]="null">All Years</option>
         </select>
       </div>

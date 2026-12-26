@@ -150,41 +150,102 @@ def extract_entities_with_llm(
 
 # --- End-to-End Ticker Fetcher with Silver Caching ---
 
+
 def fetch_latest_filing_for_ticker(
     ticker: str,
     openai_client: OpenAI,
 ) -> dict[str, Any] | None:
-    """Fetch the latest 10-K (or 20-F for foreign issuers) and return ingest_10k.py JSON contract."""
+    """Fetch the latest original 10-K / 20-F, excluding amendments."""
+
     company = Company(ticker)
+
+    # Prefer the original 10-K, not a 10-K/A amendment.
     form_type = "10-K"
     filings = company.get_filings(form="10-K")
 
+    if filings and len(filings) > 0:
+        filings = filings.filter(form="10-K", amendments=False)
+
+    # Fall back to the original 20-F for foreign issuers.
     if not filings or len(filings) == 0:
         form_type = "20-F"
         filings = company.get_filings(form="20-F")
 
+        if filings and len(filings) > 0:
+            filings = filings.filter(form="20-F", amendments=False)
+
     if not filings or len(filings) == 0:
-        logger.warning("No 10-K or 20-F filings found on SEC EDGAR for %s", ticker)
+        logger.warning(
+            "No original 10-K or 20-F filing found for %s",
+            ticker,
+        )
         return None
 
-    latest = filings.latest()
-    if not filings or len(filings) == 0:
-        logger.warning("No 10-K or 20-F found in SEC EDGAR for %s", ticker)
-        return None
+    # Filings are ordered newest first.
     latest = filings[0]
+
     if latest is None:
-        logger.warning("Latest %s filing retured None for %s", form_type, ticker)
+        logger.warning("Latest filing returned None for %s", ticker)
         return None
+
+    # Verify that an amendment was not selected.
+    selected_form = str(getattr(latest, "form", "")).upper()
+    if selected_form != form_type:
+        logger.error(
+            "Expected original %s but selected %s for %s",
+            form_type,
+            selected_form,
+            ticker,
+        )
+        return None
+
     filing_date = str(latest.filing_date)
-    fiscal_year = int(filing_date[:4])
 
-    logger.info("Fetched %s %s filed on %s", ticker, form_type, filing_date)
-    sections = extract_target_sections(latest, form_type)
-    if not sections:
-        logger.warning("Could not extract any text sections for %s", ticker)
+    # Fiscal year must come from the reporting period,
+    # not the date on which the filing was submitted.
+    period_of_report = getattr(latest, "period_of_report", None)
+
+    if not period_of_report:
+        logger.error(
+            "Missing period_of_report for %s filing dated %s",
+            ticker,
+            filing_date,
+        )
         return None
 
-    extracted = extract_entities_with_llm(openai_client, ticker, sections)
+    period_of_report = str(period_of_report)
+
+    try:
+        fiscal_year = int(period_of_report[:4])
+    except (TypeError, ValueError):
+        logger.error(
+            "Invalid period_of_report '%s' for %s",
+            period_of_report,
+            ticker,
+        )
+        return None
+
+    logger.info(
+        "Selected original %s for %s | filed=%s | period=%s | FY%s",
+        form_type,
+        ticker,
+        filing_date,
+        period_of_report,
+        fiscal_year,
+    )
+
+    sections = extract_target_sections(latest, form_type)
+
+    if not sections:
+        logger.warning("Could not extract sections for %s", ticker)
+        return None
+
+    extracted = extract_entities_with_llm(
+        openai_client,
+        ticker,
+        sections,
+    )
+
     logger.info(
         "Extracted %d suppliers and %d risks for %s",
         len(extracted.suppliers),
@@ -196,6 +257,7 @@ def fetch_latest_filing_for_ticker(
         "company": ticker.upper(),
         "fiscal_year": fiscal_year,
         "filing_date": filing_date,
+        "period_of_report": period_of_report,
         "form_type": form_type,
         "sections": sections,
         "suppliers": [s.model_dump() for s in extracted.suppliers],
